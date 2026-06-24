@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Basketball Game</title>
+  <style>
+    html,body{height:100%;margin:0}
+    body {
+      font-family: Arial, sans-serif;
+      text-align: center;
+      background: linear-gradient(#87ceeb,#b2ebf2);
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+      padding:20px;
+    }
+
+    h1{margin:10px 0}
+
+    #score {font-size:20px;margin:8px}
+
+    #court {
+      position: relative;
+      width: 900px;
+      max-width:95%;
+      height: 500px;
+      border-radius:8px;
+      border: 3px solid #333;
+      background: linear-gradient(#4caf50,#3b9b3b);
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+    }
+
+    #hoop {
+      position: absolute;
+      right: 120px;
+      top: 90px;
+      font-size: 56px;
+      pointer-events: none;
+      transform: translate(0,0);
+    }
+
+    #rim {
+      position:absolute;
+      width:60px;
+      height:10px;
+      right: 102px;
+      top: 150px;
+      border-radius:6px;
+      background:rgba(200,80,0,0.95);
+      box-shadow:0 2px 4px rgba(0,0,0,0.4);
+    }
+
+    #ball {
+      position: absolute;
+      width:60px;
+      height:60px;
+      left:50px;
+      top:390px;
+      font-size:44px;
+      line-height:60px;
+      cursor: pointer;
+      user-select:none;
+      transition: transform 0.08s linear;
+      will-change:left,top,transform;
+      display:flex;align-items:center;justify-content:center;
+    }
+
+    #controls{margin-top:10px;color:#222}
+    button{padding:8px 12px;margin-left:8px}
+  </style>
+</head>
+<body>
+
+<h1>🏀 Basketball Shooting Game</h1>
+<div id="score">Score: 0</div>
+<div id="controls">Click the ball or press <strong>Space</strong> to shoot. Hold <strong>Shift</strong> for a stronger shot.</div>
+
+<div id="court">
+  <div id="hoop">🧺</div>
+  <div id="rim"></div>
+  <div id="ball" title="Shoot">🏀</div>
+</div>
+
+<script>
+  // Simple interactive basketball shot with parabolic arc and scoring detection
+  const ball = document.getElementById('ball');
+  const court = document.getElementById('court');
+  const hoop = document.getElementById('hoop');
+  const rim = document.getElementById('rim');
+  const scoreEl = document.getElementById('score');
+
+  let score = 0;
+  let shooting = false;
+
+  function getCenter(el){
+    const r = el.getBoundingClientRect();
+    return {x: r.left + r.width/2, y: r.top + r.height/2};
+  }
+
+  function playBeep(freq=440, time=0.06){
+    try{
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = freq;
+      o.connect(g); g.connect(ctx.destination);
+      g.gain.value = 0.001;
+      g.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + 0.005);
+      o.start();
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + time);
+      o.stop(ctx.currentTime + time + 0.02);
+    }catch(e){/* ignore audio errors on restricted devices */}
+  }
+
+  function shoot(strength = 1){
+    if (shooting) return;
+    shooting = true;
+
+    const ballRect = ball.getBoundingClientRect();
+    const courtRect = court.getBoundingClientRect();
+    const rimRect = rim.getBoundingClientRect();
+
+    // Points in court-relative coordinates
+    const start = {x: ballRect.left - courtRect.left + ballRect.width/2, y: ballRect.top - courtRect.top + ballRect.height/2};
+    const end = {x: rimRect.left - courtRect.left + rimRect.width/2, y: rimRect.top - courtRect.top + rimRect.height/2};
+
+    // control point higher than both for arc; strength influences height and duration
+    const peakY = Math.min(start.y, end.y) - 220 * strength; // higher -> bigger arc
+    const control = {x: (start.x + end.x)/2, y: peakY};
+
+    const duration = 700 + Math.round(300 * (1/strength - 1)); // stronger -> faster
+    const startTime = performance.now();
+
+    let scored = false;
+    const missChance = 0.12; // small chance to miss even if on target
+    const forcedMiss = Math.random() < missChance;
+
+    function at(t){
+      // Quadratic Bezier
+      const u = 1-t;
+      const x = u*u*start.x + 2*u*t*control.x + t*t*end.x;
+      const y = u*u*start.y + 2*u*t*control.y + t*t*end.y;
+      return {x,y};
+    }
+
+    function step(now){
+      const t = Math.min(1, (now - startTime)/duration);
+      const p = at(t);
+      // position the ball (center based)
+      ball.style.left = (p.x - ballRect.width/2) + 'px';
+      ball.style.top = (p.y - ballRect.height/2) + 'px';
+
+      // small spin effect
+      ball.style.transform = `rotate(${t*720}deg)`;
+
+      // detect passing through rim area near mid-flight
+      const hoopCenter = {x: end.x, y: end.y};
+      const dx = p.x - hoopCenter.x; const dy = p.y - hoopCenter.y;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+
+      if (!scored && t > 0.35 && t < 0.95) {
+        // simple scoring condition: close enough to rim center and not a forced miss
+        if (dist < 40 && !forcedMiss) {
+          scored = true;
+          score += 1;
+          scoreEl.innerText = 'Score: ' + score;
+          playBeep(880, 0.12);
+        }
+      }
+
+      if (t < 1) requestAnimationFrame(step);
+      else finish(scored);
+    }
+
+    function finish(scored){
+      // give small bounce if missed
+      if (!scored) playBeep(220,0.10);
+      // reset after short delay
+      setTimeout(()=>{
+        ball.style.left = '50px';
+        ball.style.top = (court.clientHeight - 110) + 'px';
+        ball.style.transform = '';
+        shooting = false;
+      }, 250);
+    }
+
+    playBeep(520,0.05);
+    requestAnimationFrame(step);
+  }
+
+  // initialize ball position in case styles differ
+  function placeBallAtStart(){
+    ball.style.left = '50px';
+    ball.style.top = (court.clientHeight - 110) + 'px';
+  }
+  placeBallAtStart();
+
+  // click and keyboard controls
+  ball.addEventListener('click', ()=> shoot(1));
+  document.addEventListener('keydown', (e)=>{
+    if (e.code === 'Space'){
+      e.preventDefault();
+      const strength = e.shiftKey ? 1.6 : 1; // hold Shift for stronger shot
+      shoot(strength);
+    }
+  });
+
+  // responsive reposition on resize
+  window.addEventListener('resize', ()=>{
+    placeBallAtStart();
+  });
+
+  // small accessibility: allow focusing and enter to shoot
+  ball.tabIndex = 0;
+  ball.addEventListener('keydown',(e)=>{ if(e.key==='Enter') shoot(1); });
+
+</script>
+
+</body>
+</html>
